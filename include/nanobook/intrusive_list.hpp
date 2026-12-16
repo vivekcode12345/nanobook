@@ -9,9 +9,7 @@ namespace nanobook {
 
 /// Doubly-linked list node that embeds an Order plus intrusive prev/next links.
 struct OrderNode {
-    Order order{};
-    OrderNode* prev = nullptr;
-    OrderNode* next = nullptr;
+    Order order{}; alignas(64) OrderNode* prev = nullptr; alignas(64) OrderNode* next = nullptr; int64_t total_volume{0};
 };
 
 /// Zero-allocation intrusive doubly-linked list of OrderNodes.
