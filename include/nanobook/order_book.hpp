@@ -1,30 +1,139 @@
 #ifndef NANOBOOK_ORDER_BOOK_HPP
 #define NANOBOOK_ORDER_BOOK_HPP
 
+#include "intrusive_list.hpp"
+#include "memory_pool.hpp"
 #include "types.hpp"
 
-#include <list>
 #include <map>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 namespace nanobook {
 
-/// Internal location of an order within the book for O(1) lookup/cancellation
-struct OrderLocation {
-    Price price;                              // Price level
-    typename std::list<Order>::iterator it;   // Iterator into the level's order list
+// ============================================================================
+// DenseOrderLookup: zero-allocation open-addressing hash map for OrderId -> OrderNode*
+// ============================================================================
+
+/// Zero-allocation hash map for OrderId -> OrderNode* lookups.
+///
+/// Uses open addressing with linear probing. All storage is pre-allocated in
+/// the constructor (one heap allocation); steady-state insert/find/erase
+/// perform zero heap allocations.
+class DenseOrderLookup {
+public:
+    struct Slot {
+        OrderId key = 0;
+        OrderNode* value = nullptr;
+        bool occupied = false;
+    };
+
+    explicit DenseOrderLookup(size_t capacity)
+        : capacity_(capacity), count_(0) {
+        slots_.resize(capacity);
+    }
+
+    ~DenseOrderLookup() = default;
+
+    DenseOrderLookup(const DenseOrderLookup&) = delete;
+    DenseOrderLookup& operator=(const DenseOrderLookup&) = delete;
+    DenseOrderLookup(DenseOrderLookup&&) = delete;
+    DenseOrderLookup& operator=(DenseOrderLookup&&) = delete;
+
+    [[nodiscard]] auto find(OrderId key) -> OrderNode* {
+        size_t i = hash_index(key);
+        while (slots_[i].occupied) {
+            if (slots_[i].key == key) {
+                return slots_[i].value;
+            }
+            i = (i + 1) % capacity_;
+        }
+        return nullptr;
+    }
+
+    [[nodiscard]] auto find(OrderId key) const -> const OrderNode* {
+        size_t i = hash_index(key);
+        while (slots_[i].occupied) {
+            if (slots_[i].key == key) {
+                return slots_[i].value;
+            }
+            i = (i + 1) % capacity_;
+        }
+        return nullptr;
+    }
+
+    /// Insert a key-value pair. Returns false if key already exists or table is full.
+    auto insert(OrderId key, OrderNode* value) -> bool {
+        if (count_ * 2 >= capacity_) {
+            return false;
+        }
+        size_t i = hash_index(key);
+        while (slots_[i].occupied) {
+            if (slots_[i].key == key) {
+                return false;
+            }
+            i = (i + 1) % capacity_;
+        }
+        slots_[i] = {key, value, true};
+        ++count_;
+        return true;
+    }
+
+    /// Erase a key. Returns false if not found.
+    auto erase(OrderId key) -> bool {
+        size_t i = hash_index(key);
+        while (slots_[i].occupied) {
+            if (slots_[i].key == key) {
+                slots_[i].occupied = false;
+                --count_;
+                return true;
+            }
+            i = (i + 1) % capacity_;
+        }
+        return false;
+    }
+
+    [[nodiscard]] auto size() const -> size_t { return count_; }
+    [[nodiscard]] auto capacity() const -> size_t { return capacity_; }
+
+private:
+    static auto hash_id(OrderId key) -> size_t {
+        size_t x = key;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        x = x ^ (x >> 31);
+        return x;
+    }
+
+    auto hash_index(OrderId key) const -> size_t {
+        return hash_id(key) % capacity_;
+    }
+
+    std::vector<Slot> slots_;
+    size_t capacity_;
+    size_t count_;
 };
 
 /// OrderBook: STL baseline implementation of a limit order book with
 /// deterministic price-time priority matching.
 ///
-/// Phase 1 uses std::map + std::list for simplicity; later phases will
-/// replace these with intrusive data structures for ultra-low latency.
+/// Phase 2 replaces std::list with a pre-allocated MemoryPool<OrderNode> and
+/// IntrusiveOrderList per price level, eliminating all dynamic heap
+/// allocations from the hot path (add_order / cancel_order / matching).
 class OrderBook {
 public:
-    OrderBook() = default;
+    /// Constructs an OrderBook with pre-reserved lookup capacity and a
+    /// memory pool of @p pool_capacity OrderNodes.
+    /// One-time heap allocations occur in the constructor; none afterwards
+    /// during steady-state order processing.
+    OrderBook(size_t lookup_capacity = 10'000, size_t pool_capacity = 1'000'000);
+
+    ~OrderBook();
+
+    OrderBook(const OrderBook&) = delete;
+    OrderBook& operator=(const OrderBook&) = delete;
+    OrderBook(OrderBook&&) = delete;
+    OrderBook& operator=(OrderBook&&) = delete;
 
     // ---- Order entry -------------------------------------------------------
 
@@ -33,14 +142,14 @@ public:
     ///
     /// @returns Vector of trades generated by this order (may be empty).
     /// @throws std::runtime_error if quantity is zero or order_id is a duplicate.
-    std::vector<Trade> add_order(Order order);
+    auto add_order(Order order) -> std::vector<Trade>;
 
     // ---- Order cancellation ------------------------------------------------
 
     /// Cancel a resting order by its ID. O(1) average time.
     ///
     /// @returns true if the order was found and removed, false otherwise.
-    bool cancel_order(OrderId order_id);
+    auto cancel_order(OrderId order_id) -> bool;
 
     // ---- Top-of-book queries ----------------------------------------------
 
@@ -57,22 +166,29 @@ public:
     [[nodiscard]] auto total_trades() const -> size_t { return trades_.size(); }
 
     /// Read-only access to all trades executed so far.
-    [[nodiscard]] auto trades() const -> const std::vector<Trade>& { return trades_; }
+    [[nodiscard]] auto trades() const -> const std::vector<Trade>& {
+        return trades_;
+    }
 
 private:
     // Bids: sorted by price descending (highest bid first)
-    using BidMap  = std::map<Price, std::list<Order>, std::greater<Price>>;
+    using BidMap = std::map<Price, IntrusiveOrderList, std::greater<Price>>;
     // Asks: sorted by price ascending (lowest ask first)
-    using AskMap  = std::map<Price, std::list<Order>>;
+    using AskMap = std::map<Price, IntrusiveOrderList>;
 
     BidMap bids_;
     AskMap asks_;
 
-    // O(1) lookup: order_id -> location in the book
-    std::unordered_map<OrderId, OrderLocation> order_locations_;
+    // O(1) lookup: order_id -> node pointer in the book
+    DenseOrderLookup order_lookup_;
 
-    // Execution log
+    // Pre-allocated node pool (zero-allocation during steady state)
+    MemoryPool<OrderNode> pool_;
+
+    // Execution log (pre-reserved to avoid steady-state allocations)
     std::vector<Trade> trades_;
+    // Scratch buffer for per-order trades (pre-reserved, reused each call)
+    std::vector<Trade> scratch_trades_;
 
     Timestamp next_timestamp_{0};
 
@@ -80,17 +196,16 @@ private:
 
     /// Execute a taker order against resting orders at a single price level.
     /// @returns remaining quantity of the taker after this level.
-    auto execute_at_level(Side /*taker_side*/, Price price,
-                          Quantity taker_qty, OrderId taker_order_id,
-                          Timestamp taker_ts,
-                          std::list<Order>& level_orders,
+    auto execute_at_level(Side /*taker_side*/, Price price, OrderId taker_order_id,
+                          Timestamp taker_ts, Quantity taker_qty,
+                          IntrusiveOrderList& level_orders,
                           std::vector<Trade>& out_trades) -> Quantity;
 
-    /// Insert a resting limit order into the appropriate side of the book.
-    void insert_resting(Order order);
+    /// Insert a resting limit order node into the appropriate side of the book.
+    auto insert_resting(OrderNode* node) -> void;
 
-    /// Remove a resting order given its location and erase empty price level.
-    void erase_order(const OrderLocation& loc);
+    /// Remove a resting order given its node pointer and erase empty price level.
+    auto erase_order(OrderNode* node) -> void;
 };
 
 }  // namespace nanobook

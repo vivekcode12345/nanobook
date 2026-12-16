@@ -1,10 +1,17 @@
 #include "nanobook/order_book.hpp"
 
-#include <optional>
 #include <stdexcept>
 #include <utility>
 
 namespace nanobook {
+
+OrderBook::OrderBook(size_t lookup_capacity, size_t pool_capacity)
+    : order_lookup_(lookup_capacity), pool_(pool_capacity) {
+    trades_.reserve(512);
+    scratch_trades_.reserve(64);
+}
+
+OrderBook::~OrderBook() = default;
 
 auto OrderBook::add_order(Order order) -> std::vector<Trade> {
     // Reject zero quantity
@@ -13,47 +20,56 @@ auto OrderBook::add_order(Order order) -> std::vector<Trade> {
     }
 
     // Reject duplicate order IDs
-    if (order_locations_.find(order.order_id) != order_locations_.end()) {
+    if (order_lookup_.find(order.order_id) != nullptr) {
         throw std::runtime_error("add_order: duplicate OrderId");
     }
 
     order.timestamp = next_timestamp_++;
 
-    std::vector<Trade> trades;
-    trades.reserve(4);
+    // Allocate a node from the pool (zero-allocation hot path)
+    OrderNode* node = pool_.allocate();
+    if (!node) {
+        throw std::runtime_error("add_order: memory pool exhausted");
+    }
+    node->order = order;
+
+    // Use pre-reserved scratch buffer (no per-call allocation)
+    scratch_trades_.clear();
 
     if (order.type == OrderType::Market) {
-        // Market order: sweep through the opposite side until filled or exhausted
         if (order.side == Side::Buy) {
             // Buying: sweep asks from best (lowest) up
             auto it = asks_.begin();
             while (it != asks_.end() && order.quantity > 0) {
                 Price level_price = it->first;
-                auto& level_orders = it->second;
+                IntrusiveOrderList& level = it->second;
                 order.quantity = execute_at_level(Side::Buy, level_price,
-                                                  order.quantity, order.order_id,
-                                                  order.timestamp, level_orders, trades);
-                if (level_orders.empty()) {
+                                                  order.order_id, order.timestamp,
+                                                  order.quantity, level, scratch_trades_);
+                if (level.empty()) {
                     it = asks_.erase(it);
                 } else {
                     ++it;
                 }
             }
+            // Market orders do NOT rest; unfilled quantity is dropped
+            pool_.deallocate(node);
         } else {  // Side::Sell
             // Selling: sweep bids from best (highest) down
             auto it = bids_.begin();
             while (it != bids_.end() && order.quantity > 0) {
                 Price level_price = it->first;
-                auto& level_orders = it->second;
+                IntrusiveOrderList& level = it->second;
                 order.quantity = execute_at_level(Side::Sell, level_price,
-                                                  order.quantity, order.order_id,
-                                                  order.timestamp, level_orders, trades);
-                if (level_orders.empty()) {
+                                                  order.order_id, order.timestamp,
+                                                  order.quantity, level, scratch_trades_);
+                if (level.empty()) {
                     it = bids_.erase(it);
                 } else {
                     ++it;
                 }
             }
+            pool_.deallocate(node);
         }
     } else {  // OrderType::Limit
         if (order.side == Side::Buy) {
@@ -61,11 +77,11 @@ auto OrderBook::add_order(Order order) -> std::vector<Trade> {
             auto it = asks_.begin();
             while (it != asks_.end() && it->first <= order.price && order.quantity > 0) {
                 Price level_price = it->first;
-                auto& level_orders = it->second;
+                IntrusiveOrderList& level = it->second;
                 order.quantity = execute_at_level(Side::Buy, level_price,
-                                                  order.quantity, order.order_id,
-                                                  order.timestamp, level_orders, trades);
-                if (level_orders.empty()) {
+                                                  order.order_id, order.timestamp,
+                                                  order.quantity, level, scratch_trades_);
+                if (level.empty()) {
                     it = asks_.erase(it);
                 } else {
                     ++it;
@@ -73,18 +89,21 @@ auto OrderBook::add_order(Order order) -> std::vector<Trade> {
             }
             // Rest any unfilled quantity as a limit order
             if (order.quantity > 0) {
-                insert_resting(order);
+                node->order.quantity = order.quantity;
+                insert_resting(node);
+            } else {
+                pool_.deallocate(node);
             }
         } else {  // Side::Sell
             // Sell limit: can execute against bids at or above our price
             auto it = bids_.begin();
             while (it != bids_.end() && it->first >= order.price && order.quantity > 0) {
                 Price level_price = it->first;
-                auto& level_orders = it->second;
+                IntrusiveOrderList& level = it->second;
                 order.quantity = execute_at_level(Side::Sell, level_price,
-                                                  order.quantity, order.order_id,
-                                                  order.timestamp, level_orders, trades);
-                if (level_orders.empty()) {
+                                                  order.order_id, order.timestamp,
+                                                  order.quantity, level, scratch_trades_);
+                if (level.empty()) {
                     it = bids_.erase(it);
                 } else {
                     ++it;
@@ -92,88 +111,31 @@ auto OrderBook::add_order(Order order) -> std::vector<Trade> {
             }
             // Rest any unfilled quantity as a limit order
             if (order.quantity > 0) {
-                insert_resting(order);
+                node->order.quantity = order.quantity;
+                insert_resting(node);
+            } else {
+                pool_.deallocate(node);
             }
         }
     }
 
-    trades_.insert(trades_.end(), trades.begin(), trades.end());
-    return trades;
-}
-auto OrderBook::execute_at_level(Side /*taker_side*/, Price price,
-                                  Quantity taker_qty, OrderId taker_order_id,
-                                  Timestamp taker_ts,
-                                  std::list<Order>& level_orders,
-                                  std::vector<Trade>& out_trades) -> Quantity {
-    auto qty = taker_qty;
-    auto lit = level_orders.begin();
-    while (lit != level_orders.end() && qty > 0) {
-        Quantity resting_qty = lit->quantity;
-        Quantity exec_qty = (qty < resting_qty) ? qty : resting_qty;
+    trades_.insert(trades_.end(), scratch_trades_.begin(), scratch_trades_.end());
 
-        // Trade at the maker's (resting) price
-        out_trades.push_back(Trade{
-            .maker_order_id   = lit->order_id,
-            .taker_order_id   = taker_order_id,
-            .price            = price,
-            .quantity         = exec_qty,
-            .timestamp        = taker_ts,
-        });
-
-        lit->quantity -= exec_qty;
-        qty -= exec_qty;
-
-        if (lit->quantity == 0) {
-            // Fully filled resting order: erase from book and location map
-            order_locations_.erase(lit->order_id);
-            lit = level_orders.erase(lit);
-        } else {
-            ++lit;
-        }
-    }
-    return qty;
-}
-
-void OrderBook::insert_resting(Order order) {
-    if (order.side == Side::Buy) {
-        auto& level = bids_[order.price];
-        level.push_back(order);
-        order_locations_.emplace(order.order_id,
-                                 OrderLocation{order.price, std::prev(level.end())});
-    } else {
-        auto& level = asks_[order.price];
-        level.push_back(order);
-        order_locations_.emplace(order.order_id,
-                                 OrderLocation{order.price, std::prev(level.end())});
-    }
-}
-
-void OrderBook::erase_order(const OrderLocation& loc) {
-    // Determine which side the order is on by checking both maps
-    auto bid_it = bids_.find(loc.price);
-    if (bid_it != bids_.end()) {
-        bid_it->second.erase(loc.it);
-        if (bid_it->second.empty()) {
-            bids_.erase(bid_it);
-        }
-        return;
-    }
-    auto ask_it = asks_.find(loc.price);
-    if (ask_it != asks_.end()) {
-        ask_it->second.erase(loc.it);
-        if (ask_it->second.empty()) {
-            asks_.erase(ask_it);
-        }
-    }
+    // Move scratch contents out to return (no allocation via swap)
+    std::vector<Trade> result;
+    result.swap(scratch_trades_);
+    return result;
 }
 
 auto OrderBook::cancel_order(OrderId order_id) -> bool {
-    auto loc_it = order_locations_.find(order_id);
-    if (loc_it == order_locations_.end()) {
+    OrderNode* node = order_lookup_.find(order_id);
+    if (node == nullptr) {
         return false;
     }
-    erase_order(loc_it->second);
-    order_locations_.erase(loc_it);
+
+    erase_order(node);
+    order_lookup_.erase(order_id);
+    pool_.deallocate(node);
     return true;
 }
 
@@ -188,7 +150,74 @@ auto OrderBook::best_ask() const -> std::optional<Price> {
 }
 
 auto OrderBook::active_order_count() const -> size_t {
-    return order_locations_.size();
+    return order_lookup_.size();
+}
+
+auto OrderBook::execute_at_level(Side /*taker_side*/, Price price,
+                                  OrderId taker_order_id, Timestamp taker_ts,
+                                  Quantity taker_qty,
+                                  IntrusiveOrderList& level_orders,
+                                  std::vector<Trade>& out_trades) -> Quantity {
+    auto qty = taker_qty;
+    OrderNode* node = level_orders.front();
+    while (node && qty > 0) {
+        OrderNode* next = node->next;  // save next before we potentially unlink
+        Quantity resting_qty = node->order.quantity;
+        Quantity exec_qty = (qty < resting_qty) ? qty : resting_qty;
+
+        // Trade at the maker's (resting) price
+        out_trades.push_back(Trade{
+            .maker_order_id   = node->order.order_id,
+            .taker_order_id   = taker_order_id,
+            .price            = price,
+            .quantity         = exec_qty,
+            .timestamp        = taker_ts,
+        });
+
+        node->order.quantity -= exec_qty;
+        qty -= exec_qty;
+
+        if (node->order.quantity == 0) {
+            // Fully filled resting order: unlink and return to pool
+            level_orders.erase(node);
+            order_lookup_.erase(node->order.order_id);
+            pool_.deallocate(node);
+        }
+        node = next;
+    }
+    return qty;
+}
+
+auto OrderBook::insert_resting(OrderNode* node) -> void {
+    if (node->order.side == Side::Buy) {
+        bids_[node->order.price].push_back(node);
+    } else {
+        asks_[node->order.price].push_back(node);
+    }
+    order_lookup_.insert(node->order.order_id, node);
+}
+
+auto OrderBook::erase_order(OrderNode* node) -> void {
+    Price price = node->order.price;
+    Side side = node->order.side;
+
+    if (side == Side::Buy) {
+        auto map_it = bids_.find(price);
+        if (map_it != bids_.end()) {
+            map_it->second.erase(node);
+            if (map_it->second.empty()) {
+                bids_.erase(map_it);
+            }
+        }
+    } else {
+        auto map_it = asks_.find(price);
+        if (map_it != asks_.end()) {
+            map_it->second.erase(node);
+            if (map_it->second.empty()) {
+                asks_.erase(map_it);
+            }
+        }
+    }
 }
 
 }  // namespace nanobook

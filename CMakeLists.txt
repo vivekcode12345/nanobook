@@ -34,7 +34,7 @@ target_include_directories(nanobook_core PUBLIC include/)
 target_link_libraries(nanobook_core PRIVATE Catch2::Catch2WithMain)
 
 # Test executable: nanobook_tests
-add_executable(nanobook_tests tests/test_order_book.cpp)
+add_executable(nanobook_tests tests/test_order_book.cpp tests/test_memory_pool.cpp)
 target_link_libraries(nanobook_tests PRIVATE nanobook_core Catch2::Catch2WithMain)
 target_include_directories(nanobook_tests PRIVATE include/)
 
