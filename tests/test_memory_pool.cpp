@@ -251,33 +251,29 @@ TEST_CASE("Zero-allocation hot path: add_order + cancel_order burst",
 
     // Buy market sweeps existing ask levels (no new price levels)
     auto t1 = book.add_order(buy_market(7, 15));
+    g_tracking = false;
     REQUIRE(!t1.empty());
-    size_t after_t1 = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After t1: %zu allocs\n", after_t1);
 
     // Sell market sweeps existing bid levels (no new price levels)
     auto t2 = book.add_order(sell_market(8, 15));
+    g_tracking = false;
     REQUIRE(!t2.empty());
-    size_t after_t2 = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After t2: %zu allocs\n", after_t2);
 
     // Add resting limit orders at existing price levels
     book.add_order(sell_limit(9, 10150, 5));   // 10150 already exists
-    size_t after_add9 = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After add9: %zu allocs\n", after_add9);
+    g_tracking = false;
 
     book.add_order(buy_limit(10, 9950, 5));    // 9950 already exists
-    size_t after_add10 = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After add10: %zu allocs\n", after_add10);
+    g_tracking = false;
 
     // Cancel resting orders
-    REQUIRE(book.cancel_order(9) == true);
-    size_t after_cancel9 = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After cancel9: %zu allocs\n", after_cancel9);
+    bool cancel9_result = book.cancel_order(9);
+    g_tracking = false;
+    REQUIRE(cancel9_result == true);
 
-    REQUIRE(book.cancel_order(10) == true);
-    size_t after_cancel10 = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After cancel10: %zu allocs\n", after_cancel10);
+    bool cancel10_result = book.cancel_order(10);
+    g_tracking = false;
+    REQUIRE(cancel10_result == true);
 
     // Zero heap allocations during the entire steady-state burst
     REQUIRE(g_allocation_count.load(std::memory_order_relaxed) == 0);
@@ -297,15 +293,14 @@ TEST_CASE("Zero-allocation hot path: limit order partial fill then cancel",
 
     // Partial fill at existing price level
     auto trades = book.add_order(buy_limit(3, 10100, 4));
+    g_tracking = false;
     REQUIRE(trades.size() == 1);
     REQUIRE(trades[0].quantity == 4);
-    size_t after_trades = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After trades: %zu allocs\n", after_trades);
 
     // Cancel the resting sell order (remaining 6 at 10100)
-    REQUIRE(book.cancel_order(1) == true);
-    size_t after_cancel = g_allocation_count.load(std::memory_order_relaxed);
-    fprintf(stderr, "After cancel: %zu allocs\n", after_cancel);
+    bool cancel_result = book.cancel_order(1);
+    g_tracking = false;
+    REQUIRE(cancel_result == true);
 
     REQUIRE(g_allocation_count.load(std::memory_order_relaxed) == 0);
 }

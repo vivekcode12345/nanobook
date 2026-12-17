@@ -6,11 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Strict warnings
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    add_compile_options(-Wall -Wextra -Wpedantic -Werror)
-endif()
-
 # Sanitizer option (ON by default in Debug builds)
 option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" ON)
 
@@ -31,7 +26,9 @@ FetchContent_MakeAvailable(catch2)
 # Static library: nanobook_core
 add_library(nanobook_core STATIC src/order_book.cpp)
 target_include_directories(nanobook_core PUBLIC include/)
-target_link_libraries(nanobook_core PRIVATE Catch2::Catch2WithMain)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(nanobook_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
 
 # Test executable: nanobook_tests
 add_executable(nanobook_tests tests/test_order_book.cpp tests/test_memory_pool.cpp)
