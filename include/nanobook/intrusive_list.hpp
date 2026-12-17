@@ -31,6 +31,7 @@ public:
         }
         tail_ = node;
         ++size_;
+        total_volume_ += node->order.quantity;
     }
 
     /// Removes and returns the head node. O(1).
@@ -49,6 +50,7 @@ public:
         node->prev = nullptr;
         node->next = nullptr;
         --size_;
+        total_volume_ -= node->order.quantity;
         return node;
     }
 
@@ -68,7 +70,11 @@ public:
         node->prev = nullptr;
         node->next = nullptr;
         --size_;
+        total_volume_ -= node->order.quantity;
     }
+
+    /// Reduces tracked volume at this level after a partial fill or in-place modify.
+    auto reduce_volume(Quantity delta) -> void { total_volume_ -= delta; }
 
     /// Returns the head node without removing it.
     [[nodiscard]] auto front() -> OrderNode* { return head_; }
@@ -76,11 +82,13 @@ public:
 
     [[nodiscard]] auto empty() const -> bool { return size_ == 0; }
     [[nodiscard]] auto size() const -> size_t { return size_; }
+    [[nodiscard]] auto total_volume() const -> Quantity { return total_volume_; }
 
 private:
     OrderNode* head_{nullptr};
     OrderNode* tail_{nullptr};
     size_t size_{0};
+    Quantity total_volume_{0};
 };
 
 }  // namespace nanobook

@@ -151,13 +151,33 @@ public:
     /// @returns true if the order was found and removed, false otherwise.
     auto cancel_order(OrderId order_id) -> bool;
 
-    // ---- Top-of-book queries ----------------------------------------------
+    // ---- Order modification ------------------------------------------------
+
+    /// Modify an existing resting order's price and/or quantity.
+    /// - Returns false if the order does not exist.
+    /// - If new_quantity == 0, cancels the order and returns true.
+    /// - If new_price == old_price and new_quantity <= old_quantity, reduces
+    ///   quantity in-place while preserving FIFO time priority.
+    /// - Otherwise, cancels and re-inserts the order (loses FIFO time priority).
+    /// @throws std::out_of_range if new_price is outside [min_price, max_price].
+    auto modify_order(OrderId order_id, Price new_price, Quantity new_quantity) -> bool;
+
+    // ---- Top-of-book & L2 market depth queries -----------------------------
 
     /// Best bid price, or std::nullopt if the bid side is empty.
     [[nodiscard]] auto best_bid() const -> std::optional<Price>;
 
     /// Best ask price, or std::nullopt if the ask side is empty.
     [[nodiscard]] auto best_ask() const -> std::optional<Price>;
+
+    /// L2 market depth snapshot: up to @p max_levels active price levels
+    /// sorted best-to-worst for @p side.
+    [[nodiscard]] auto get_depth(Side side, std::size_t max_levels) const
+        -> std::vector<LevelInfo>;
+
+    /// Zero-allocation L2 market depth overload populating a caller-provided buffer.
+    auto get_depth(Side side, std::size_t max_levels,
+                   std::vector<LevelInfo>& out_levels) const -> void;
 
     /// Number of orders currently resting in the book.
     [[nodiscard]] auto active_order_count() const -> size_t;
@@ -186,6 +206,9 @@ private:
 
     auto advance_best_bid(int from_idx) -> void;
     auto advance_best_ask(int from_idx) -> void;
+
+    [[nodiscard]] auto has_sufficient_liquidity(Side side, Price limit_price,
+                                                Quantity required_qty) const -> bool;
 
     // Bids: stored at price-to-index; highest price = largest index
     // bid_levels_[i] holds orders at price = min_price + i * tick_size

@@ -62,6 +62,7 @@ auto OrderBook::execute_at_level(Side /*taker_side*/, Price price,
         });
 
         node->order.quantity -= exec_qty;
+        level_orders.reduce_volume(exec_qty);
         qty -= exec_qty;
 
         if (node->order.quantity == 0) {
@@ -124,6 +125,32 @@ auto OrderBook::erase_order(OrderNode* node) -> void {
     }
 }
 
+auto OrderBook::has_sufficient_liquidity(Side side, Price limit_price,
+                                         Quantity required_qty) const -> bool {
+    uint64_t available = 0;
+    if (side == Side::Buy) {
+        if (best_ask_idx_ == -1) return false;
+        const auto limit_idx = price_to_index(limit_price);
+        for (size_t idx = static_cast<size_t>(best_ask_idx_);
+             idx <= limit_idx && idx < ask_levels_.size(); ++idx) {
+            available += ask_levels_[idx].total_volume();
+            if (available >= required_qty) {
+                return true;
+            }
+        }
+    } else {
+        if (best_bid_idx_ == -1) return false;
+        const int limit_idx = static_cast<int>(price_to_index(limit_price));
+        for (int idx = best_bid_idx_; idx >= limit_idx && idx >= 0; --idx) {
+            available += bid_levels_[static_cast<size_t>(idx)].total_volume();
+            if (available >= required_qty) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 auto OrderBook::add_order(Order order) -> std::span<const Trade> {
     if (order.quantity == 0) {
         throw std::runtime_error("add_order: zero quantity is not allowed");
@@ -131,21 +158,27 @@ auto OrderBook::add_order(Order order) -> std::span<const Trade> {
     if (order_lookup_.find(order.order_id) != nullptr) {
         throw std::runtime_error("add_order: duplicate OrderId");
     }
-    if (order.type == OrderType::Limit &&
+    if (order.type != OrderType::Market &&
         (order.price < min_price || order.price > max_price)) {
         throw std::out_of_range("add_order: price out of range");
     }
 
-    order.timestamp = next_timestamp_++;
     scratch_trades_.clear();
 
+    if (order.type == OrderType::FOK &&
+        !has_sufficient_liquidity(order.side, order.price, order.quantity)) {
+        return std::span<const Trade>{};
+    }
+
+    order.timestamp = next_timestamp_++;
     Quantity remaining = order.quantity;
+    const bool is_market = (order.type == OrderType::Market);
 
     if (order.side == Side::Buy) {
         while (remaining > 0 && best_ask_idx_ != -1) {
             const auto ask_idx = static_cast<size_t>(best_ask_idx_);
             const Price ask_price = index_to_price(ask_idx);
-            if (order.type == OrderType::Limit && order.price < ask_price) {
+            if (!is_market && order.price < ask_price) {
                 break;
             }
 
@@ -161,7 +194,7 @@ auto OrderBook::add_order(Order order) -> std::span<const Trade> {
         while (remaining > 0 && best_bid_idx_ != -1) {
             const auto bid_idx = static_cast<size_t>(best_bid_idx_);
             const Price bid_price = index_to_price(bid_idx);
-            if (order.type == OrderType::Limit && order.price > bid_price) {
+            if (!is_market && order.price > bid_price) {
                 break;
             }
 
@@ -192,6 +225,85 @@ auto OrderBook::add_order(Order order) -> std::span<const Trade> {
     }
 
     return std::span<const Trade>(scratch_trades_);
+}
+
+auto OrderBook::modify_order(OrderId order_id, Price new_price,
+                             Quantity new_quantity) -> bool {
+    OrderNode* node = order_lookup_.find(order_id);
+    if (node == nullptr) {
+        return false;
+    }
+
+    if (new_quantity == 0) {
+        return cancel_order(order_id);
+    }
+
+    if (new_price < min_price || new_price > max_price) {
+        throw std::out_of_range("modify_order: price out of range");
+    }
+
+    if (new_price == node->order.price && new_quantity <= node->order.quantity) {
+        const Quantity delta = node->order.quantity - new_quantity;
+        if (delta > 0) {
+            const auto idx = price_to_index(node->order.price);
+            auto& levels = (node->order.side == Side::Buy) ? bid_levels_ : ask_levels_;
+            levels[idx].reduce_volume(delta);
+            node->order.quantity = new_quantity;
+        }
+        return true;
+    }
+
+    const Side side = node->order.side;
+    erase_order(node);
+    order_lookup_.erase(order_id);
+    pool_.deallocate(node);
+
+    add_order(Order{order_id, side, OrderType::Limit, new_price, new_quantity, 0});
+    return true;
+}
+
+auto OrderBook::get_depth(Side side, std::size_t max_levels,
+                          std::vector<LevelInfo>& out_levels) const -> void {
+    out_levels.clear();
+    if (max_levels == 0) {
+        return;
+    }
+
+    if (side == Side::Buy) {
+        if (best_bid_idx_ == -1) return;
+        for (int idx = best_bid_idx_;
+             idx >= 0 && out_levels.size() < max_levels; --idx) {
+            const auto& level = bid_levels_[static_cast<size_t>(idx)];
+            if (!level.empty()) {
+                out_levels.push_back(LevelInfo{
+                    .price        = index_to_price(static_cast<size_t>(idx)),
+                    .total_volume = level.total_volume(),
+                    .order_count  = level.size(),
+                });
+            }
+        }
+    } else {
+        if (best_ask_idx_ == -1) return;
+        for (size_t idx = static_cast<size_t>(best_ask_idx_);
+             idx < ask_levels_.size() && out_levels.size() < max_levels; ++idx) {
+            const auto& level = ask_levels_[idx];
+            if (!level.empty()) {
+                out_levels.push_back(LevelInfo{
+                    .price        = index_to_price(idx),
+                    .total_volume = level.total_volume(),
+                    .order_count  = level.size(),
+                });
+            }
+        }
+    }
+}
+
+auto OrderBook::get_depth(Side side, std::size_t max_levels) const
+    -> std::vector<LevelInfo> {
+    std::vector<LevelInfo> result;
+    result.reserve(max_levels);
+    get_depth(side, max_levels, result);
+    return result;
 }
 
 }  // namespace nanobook

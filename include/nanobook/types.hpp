@@ -1,6 +1,7 @@
 #ifndef NANOBOOK_TYPES_HPP
 #define NANOBOOK_TYPES_HPP
 
+#include <cstddef>
 #include <cstdint>
 
 namespace nanobook {
@@ -15,7 +16,7 @@ using Timestamp = uint64_t;  // Nanosecond-precision timestamp
 enum class Side : uint8_t { Buy, Sell };
 
 /// Order type
-enum class OrderType : uint8_t { Limit, Market };
+enum class OrderType : uint8_t { Limit, Market, IOC, FOK };
 
 /// A single order resting in (or entering) the book
 struct Order {
@@ -34,6 +35,13 @@ struct Trade {
     Price   price;           // Execution price (maker's price)
     Quantity quantity;       // Executed quantity
     Timestamp timestamp;     // Time of execution
+};
+
+/// L2 market data snapshot for a single price level
+struct LevelInfo {
+    Price       price;
+    Quantity    total_volume;
+    std::size_t order_count;
 };
 
 }  // namespace nanobook
