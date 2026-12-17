@@ -31,7 +31,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 # Test executable: nanobook_tests
-add_executable(nanobook_tests tests/test_order_book.cpp tests/test_memory_pool.cpp)
+add_executable(nanobook_tests
+    tests/test_order_book.cpp
+    tests/test_memory_pool.cpp
+    tests/test_spsc_queue.cpp
+)
 target_link_libraries(nanobook_tests PRIVATE nanobook_core Catch2::Catch2WithMain)
 target_include_directories(nanobook_tests PRIVATE include/)
 
