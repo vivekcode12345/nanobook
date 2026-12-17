@@ -39,6 +39,11 @@ add_executable(nanobook_tests
 target_link_libraries(nanobook_tests PRIVATE nanobook_core Catch2::Catch2WithMain)
 target_include_directories(nanobook_tests PRIVATE include/)
 
+# Benchmark executable: nanobook_bench
+add_executable(nanobook_bench bench/bench_order_book.cpp)
+target_link_libraries(nanobook_bench PRIVATE nanobook_core)
+target_include_directories(nanobook_bench PRIVATE include/)
+
 # Register tests with CTest
 include(CTest)
 add_test(NAME nanobook_tests COMMAND nanobook_tests)

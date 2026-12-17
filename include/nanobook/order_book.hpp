@@ -185,6 +185,9 @@ public:
     /// Total number of trades executed so far (useful for testing).
     [[nodiscard]] auto total_trades() const -> size_t { return trades_.size(); }
 
+    /// Pre-reserve capacity for the execution log to avoid reallocations.
+    auto reserve_trades(size_t capacity) -> void { trades_.reserve(capacity); }
+
     /// Read-only access to all trades executed so far.
     [[nodiscard]] auto trades() const -> const std::vector<Trade>& {
         return trades_;

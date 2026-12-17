@@ -97,6 +97,9 @@ public:
     /// Read-only access to the underlying OrderBook (call after stop()).
     [[nodiscard]] auto book() const -> const OrderBook& { return book_; }
 
+    /// Pre-reserve trade log capacity before calling start().
+    auto reserve_trades(std::size_t capacity) -> void { book_.reserve_trades(capacity); }
+
 private:
     auto run_loop() -> void {
         EngineCommand cmd;
