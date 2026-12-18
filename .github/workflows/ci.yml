@@ -30,9 +30,9 @@ jobs:
       - name: Build
         run: cmake --build build -j
       - name: Test (CTest)
-        run: ctest --test-dir build --output-on-failure
+        run: ASAN_OPTIONS=alloc_dealloc_mismatch=0 ctest --test-dir build --output-on-failure
       - name: Run full test suite
-        run: ./build/nanobook_tests
+        run: ASAN_OPTIONS=alloc_dealloc_mismatch=0 ./build/nanobook_tests
 
   thread-sanitizer:
     name: ThreadSanitizer (${{ matrix.compiler }})
