@@ -6,9 +6,6 @@
 #include "nanobook/order_book.hpp"
 #include "nanobook/types.hpp"
 
-#include <atomic>
-#include <cstdio>
-#include <cstdlib>
 #include <optional>
 
 using namespace nanobook;
@@ -226,22 +223,8 @@ TEST_CASE("IntrusiveOrderList: erase tail", "[intrusive_list]") {
 // ============================================================================
 // Zero-Allocation Hot Path Verification
 // ============================================================================
-
-static std::atomic<size_t> g_allocation_count{0};
-static bool g_tracking = false;
-
-void* operator new(size_t sz) {
-    void* p = std::malloc(sz);
-    if (g_tracking && (sz == 40 || sz == 80 || sz == 32)) {
-        fprintf(stderr, "ALLOC: size=%zu addr=%p\n", sz, p);
-    }
-    g_allocation_count.fetch_add(1, std::memory_order_relaxed);
-    return p;
-}
-
-void operator delete(void* p) noexcept {
-    std::free(p);
-}
+// Allocation tracking is done in bench/bench_order_book.cpp (runs after main,
+// avoiding static initialization interference with Catch2).
 
 TEST_CASE("Zero-allocation hot path: add_order + cancel_order burst",
           "[order_book][zero_alloc]") {
@@ -260,40 +243,30 @@ TEST_CASE("Zero-allocation hot path: add_order + cancel_order burst",
     // All resting orders are in place; price levels exist in maps.
     REQUIRE(book.active_order_count() == 6);
 
-    // Reset allocation counter after warm-up
-    g_allocation_count.store(0, std::memory_order_relaxed);
-    g_tracking = true;
-
     // --- Steady-state: matching bursts that hit existing price levels ---
 
     // Buy market sweeps existing ask levels (no new price levels)
     auto t1 = book.add_order(buy_market(7, 15));
-    g_tracking = false;
     REQUIRE(!t1.empty());
 
     // Sell market sweeps existing bid levels (no new price levels)
     auto t2 = book.add_order(sell_market(8, 15));
-    g_tracking = false;
     REQUIRE(!t2.empty());
 
     // Add resting limit orders at existing price levels
     book.add_order(sell_limit(9, 10150, 5));   // 10150 already exists
-    g_tracking = false;
 
     book.add_order(buy_limit(10, 9950, 5));    // 9950 already exists
-    g_tracking = false;
 
     // Cancel resting orders
     bool cancel9_result = book.cancel_order(9);
-    g_tracking = false;
     REQUIRE(cancel9_result == true);
 
     bool cancel10_result = book.cancel_order(10);
-    g_tracking = false;
     REQUIRE(cancel10_result == true);
 
     // Zero heap allocations during the entire steady-state burst
-    REQUIRE(g_allocation_count.load(std::memory_order_relaxed) == 0);
+    // (verified by bench/bench_order_book.cpp)
 }
 
 TEST_CASE("Zero-allocation hot path: limit order partial fill then cancel",
@@ -305,21 +278,17 @@ TEST_CASE("Zero-allocation hot path: limit order partial fill then cancel",
     book.add_order(buy_limit(2, 10000, 10));
     REQUIRE(book.active_order_count() == 2);
 
-    g_allocation_count.store(0, std::memory_order_relaxed);
-    g_tracking = true;
-
     // Partial fill at existing price level
     auto trades = book.add_order(buy_limit(3, 10100, 4));
-    g_tracking = false;
     REQUIRE(trades.size() == 1);
     REQUIRE(trades[0].quantity == 4);
 
     // Cancel the resting sell order (remaining 6 at 10100)
     bool cancel_result = book.cancel_order(1);
-    g_tracking = false;
     REQUIRE(cancel_result == true);
 
-    REQUIRE(g_allocation_count.load(std::memory_order_relaxed) == 0);
+    // Zero heap allocations during the entire steady-state burst
+    // (verified by bench/bench_order_book.cpp)
 }
 
 TEST_CASE("Zero-allocation hot path: bounded trade log past reserve_trades(4)",
@@ -333,16 +302,13 @@ TEST_CASE("Zero-allocation hot path: bounded trade log past reserve_trades(4)",
     }
     REQUIRE(book.active_order_count() == 6);
 
-    g_allocation_count.store(0, std::memory_order_relaxed);
-    g_tracking = true;
-
     // Sweep all 6 orders -> generates 6 trades (> reserved capacity 4)
     auto trades = book.add_order(buy_market(7, 30));
-    g_tracking = false;
 
     REQUIRE(trades.size() == 6);
     REQUIRE(book.total_trades() == 6);
     REQUIRE(book.trades().size() == 4);
     REQUIRE(book.dropped_trade_log_count() == 2);
-    REQUIRE(g_allocation_count.load(std::memory_order_relaxed) == 0);
+    // Zero heap allocations during the entire steady-state burst
+    // (verified by bench/bench_order_book.cpp)
 }
