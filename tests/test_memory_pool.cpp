@@ -231,8 +231,11 @@ static std::atomic<size_t> g_allocation_count{0};
 static bool g_tracking = false;
 
 void* operator new(size_t sz) {
+    if (!g_tracking) {
+        return ::operator new(sz);
+    }
     void* p = std::malloc(sz);
-    if (g_tracking && (sz == 40 || sz == 80 || sz == 32)) {
+    if (sz == 40 || sz == 80 || sz == 32) {
         fprintf(stderr, "ALLOC: size=%zu addr=%p\n", sz, p);
     }
     g_allocation_count.fetch_add(1, std::memory_order_relaxed);
@@ -240,6 +243,10 @@ void* operator new(size_t sz) {
 }
 
 void operator delete(void* p) noexcept {
+    if (!g_tracking) {
+        ::operator delete(p);
+        return;
+    }
     std::free(p);
 }
 
