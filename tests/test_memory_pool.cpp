@@ -98,6 +98,23 @@ TEST_CASE("MemoryPool: allocation then full reuse", "[memory_pool]") {
     REQUIRE(*d == 200);
 }
 
+TEST_CASE("OrderNode layout and MemoryPool 64-byte alignment", "[memory_pool]") {
+    REQUIRE(sizeof(OrderNode) == 64);
+    REQUIRE(alignof(OrderNode) == 64);
+
+    MemoryPool<OrderNode> pool(1000);
+    for (int i = 0; i < 1000; ++i) {
+        OrderNode* node = pool.allocate();
+        REQUIRE(node != nullptr);
+        REQUIRE(reinterpret_cast<std::uintptr_t>(node) % 64 == 0);
+    }
+    REQUIRE(pool.allocate() == nullptr);
+}
+
+TEST_CASE("MemoryPool: zero capacity throws std::invalid_argument", "[memory_pool]") {
+    REQUIRE_THROWS_AS(MemoryPool<int>(0), std::invalid_argument);
+}
+
 // ============================================================================
 // IntrusiveOrderList tests
 // ============================================================================

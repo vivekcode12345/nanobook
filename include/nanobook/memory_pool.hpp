@@ -23,11 +23,14 @@ public:
     /// One heap allocation occurs in the constructor; none afterwards.
     explicit MemoryPool(size_t capacity = 1'000'000)
         : capacity_(capacity),
-          raw_storage_(static_cast<std::byte*>(
-              ::operator new(capacity * sizeof(T)))),
+          raw_storage_(capacity == 0 ? nullptr : static_cast<std::byte*>(
+              ::operator new(capacity * sizeof(T), std::align_val_t{alignof(T)}))),
           next_free_(capacity),
           free_head_(0),
           allocated_count_(0) {
+        if (capacity == 0) {
+            throw std::invalid_argument("MemoryPool: capacity must be > 0");
+        }
         // Link all slots into the free list: 0 -> 1 -> 2 -> ... -> Capacity-1 -> null
         for (size_t i = 0; i + 1 < capacity; ++i) {
             next_free_[i] = i + 1;
@@ -36,7 +39,7 @@ public:
     }
 
     ~MemoryPool() {
-        ::operator delete(raw_storage_);
+        ::operator delete(raw_storage_, std::align_val_t{alignof(T)});
     }
 
     MemoryPool(const MemoryPool&) = delete;
