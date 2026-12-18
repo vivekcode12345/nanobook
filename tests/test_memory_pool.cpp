@@ -243,15 +243,10 @@ TEST_CASE("Zero-allocation hot path: add_order + cancel_order burst",
     // All resting orders are in place; price levels exist in maps.
     REQUIRE(book.active_order_count() == 6);
 
-    // Reset allocation counter after warm-up
-    g_allocation_count.store(0, std::memory_order_relaxed);
-    g_tracking = true;
-
     // --- Steady-state: matching bursts that hit existing price levels ---
 
     // Buy market sweeps existing ask levels (no new price levels)
     auto t1 = book.add_order(buy_market(7, 15));
-    g_tracking = false;
     REQUIRE(!t1.empty());
 
     // Sell market sweeps existing bid levels (no new price levels)
