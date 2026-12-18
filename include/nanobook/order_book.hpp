@@ -79,14 +79,28 @@ public:
         return true;
     }
 
-    /// Erase a key. Returns false if not found.
+    /// Erase a key using backward-shift deletion. Returns false if not found.
     auto erase(OrderId key) -> bool {
         size_t i = hash_index(key);
         while (slots_[i].occupied) {
             if (slots_[i].key == key) {
-                slots_[i].occupied = false;
-                --count_;
-                return true;
+                size_t j = i;
+                while (true) {
+                    j = (j + 1) % capacity_;
+                    if (!slots_[j].occupied) {
+                        slots_[i].occupied = false;
+                        --count_;
+                        return true;
+                    }
+                    const size_t k = hash_index(slots_[j].key);
+                    const bool should_shift = (i <= j)
+                        ? (k <= i || k > j)
+                        : (k <= i && k > j);
+                    if (should_shift) {
+                        slots_[i] = slots_[j];
+                        i = j;
+                    }
+                }
             }
             i = (i + 1) % capacity_;
         }
@@ -126,7 +140,7 @@ public:
     /// memory pool of @p pool_capacity OrderNodes.
     /// One-time heap allocations occur in the constructor; none afterwards
     /// during steady-state order processing.
-    OrderBook(size_t lookup_capacity = 10'000, size_t pool_capacity = 1'000'000);
+    OrderBook(size_t lookup_capacity = 200'000, size_t pool_capacity = 100'000);
 
     ~OrderBook();
 

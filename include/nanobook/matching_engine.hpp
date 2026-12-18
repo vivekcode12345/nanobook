@@ -45,8 +45,8 @@ struct EngineCommand {
 template <std::size_t QueueCapacity = 65536>
 class MatchingEngine {
 public:
-    explicit MatchingEngine(std::size_t lookup_capacity = 10'000,
-                            std::size_t pool_capacity = 1'000'000)
+    explicit MatchingEngine(std::size_t lookup_capacity = 200'000,
+                            std::size_t pool_capacity = 100'000)
         : book_(lookup_capacity, pool_capacity) {}
 
     ~MatchingEngine() {

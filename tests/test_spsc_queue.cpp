@@ -102,7 +102,7 @@ TEST_CASE("SPSCQueue: multi-threaded 200,000 sequential items with zero drops",
 
 TEST_CASE("MatchingEngine: multi-threaded Limit, Cancel, Modify, IOC, FOK burst",
           "[matching_engine][mt]") {
-    MatchingEngine<4096> engine(10'000, 100'000);
+    MatchingEngine<4096> engine(200'000, 100'000);
     engine.start();
 
     auto submit_blocking = [&](const EngineCommand& cmd) {

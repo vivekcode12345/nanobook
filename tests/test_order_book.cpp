@@ -4,6 +4,8 @@
 #include "nanobook/types.hpp"
 
 #include <optional>
+#include <random>
+#include <vector>
 
 using namespace nanobook;
 
@@ -396,4 +398,65 @@ TEST_CASE("get_depth returns sorted L2 snapshots for Bid and Ask sides",
     REQUIRE(asks[2].price == 10200);
     REQUIRE(asks[2].total_volume == 20);
     REQUIRE(asks[2].order_count == 1);
+}
+
+TEST_CASE("DenseOrderLookup backward-shift erase preserves probe chains over 100k cycles",
+          "[order_book][lookup]") {
+    OrderBook book(64, 32);
+    constexpr std::size_t kLiveCount = 28;
+    constexpr std::size_t kCycles = 100'000;
+
+    std::vector<OrderId> live_ids;
+    live_ids.reserve(kLiveCount);
+    OrderId next_id = 1;
+
+    for (std::size_t i = 0; i < kLiveCount; ++i) {
+        const OrderId id = next_id++;
+        book.add_order(buy_limit(id, 10000 + static_cast<Price>(i), 10));
+        live_ids.push_back(id);
+    }
+    REQUIRE(book.active_order_count() == kLiveCount);
+
+    std::mt19937_64 rng(42);
+    std::uniform_int_distribution<std::size_t> idx_dist(0, kLiveCount - 1);
+
+    for (std::size_t c = 0; c < kCycles; ++c) {
+        const std::size_t idx = idx_dist(rng);
+        REQUIRE(book.cancel_order(live_ids[idx]) == true);
+        REQUIRE(book.active_order_count() == kLiveCount - 1);
+
+        const OrderId new_id = next_id++;
+        book.add_order(buy_limit(new_id, 10000 + static_cast<Price>(new_id % kLiveCount), 10));
+        live_ids[idx] = new_id;
+        REQUIRE(book.active_order_count() == kLiveCount);
+    }
+}
+
+TEST_CASE("OrderBook constructor rejects lookup_capacity < 2 * pool_capacity",
+          "[order_book][capacity]") {
+    REQUIRE_THROWS_AS(OrderBook(199, 100), std::invalid_argument);
+    REQUIRE_THROWS_AS(OrderBook(64, 1000), std::invalid_argument);
+    REQUIRE_NOTHROW(OrderBook(200, 100));
+}
+
+TEST_CASE("OrderBook pool exhaustion throws before mutation and recovers on cancel",
+          "[order_book][capacity]") {
+    OrderBook book(200, 100);
+
+    for (OrderId id = 1; id <= 100; ++id) {
+        book.add_order(buy_limit(id, 10000 + static_cast<Price>(id), 10));
+    }
+    REQUIRE(book.active_order_count() == 100);
+    const auto trades_before = book.total_trades();
+
+    // Even a crossing Limit order must throw before mutating the book
+    REQUIRE_THROWS_AS(book.add_order(sell_limit(101, 10000, 5)), std::runtime_error);
+    REQUIRE(book.active_order_count() == 100);
+    REQUIRE(book.total_trades() == trades_before);
+
+    // Cancelling one frees a slot so adding a new Limit order succeeds
+    REQUIRE(book.cancel_order(1) == true);
+    REQUIRE(book.active_order_count() == 99);
+    REQUIRE_NOTHROW(book.add_order(buy_limit(101, 10001, 10)));
+    REQUIRE(book.active_order_count() == 100);
 }

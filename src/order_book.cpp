@@ -1,5 +1,6 @@
 #include "nanobook/order_book.hpp"
 
+#include <cassert>
 #include <stdexcept>
 #include <utility>
 
@@ -9,6 +10,10 @@ OrderBook::OrderBook(size_t lookup_capacity, size_t pool_capacity)
     : bid_levels_(num_levels), ask_levels_(num_levels),
       best_bid_idx_(-1), best_ask_idx_(-1),
       order_lookup_(lookup_capacity), pool_(pool_capacity) {
+    if (lookup_capacity < 2 * pool_capacity) {
+        throw std::invalid_argument(
+            "OrderBook: lookup_capacity must be at least 2 * pool_capacity");
+    }
     trades_.reserve(512);
     scratch_trades_.reserve(64);
 }
@@ -88,7 +93,9 @@ auto OrderBook::insert_resting(OrderNode* node) -> void {
             best_ask_idx_ = static_cast<int>(idx);
         }
     }
-    order_lookup_.insert(node->order.order_id, node);
+    const bool inserted = order_lookup_.insert(node->order.order_id, node);
+    assert(inserted);
+    (void)inserted;
 }
 
 auto OrderBook::advance_best_bid(int from_idx) -> void {
@@ -162,6 +169,9 @@ auto OrderBook::add_order(Order order) -> std::span<const Trade> {
         (order.price < min_price || order.price > max_price)) {
         throw std::out_of_range("add_order: price out of range");
     }
+    if (order.type == OrderType::Limit && pool_.free_count() == 0) {
+        throw std::runtime_error("add_order: memory pool exhausted");
+    }
 
     scratch_trades_.clear();
 
@@ -215,9 +225,7 @@ auto OrderBook::add_order(Order order) -> std::span<const Trade> {
     if (remaining > 0 && order.type == OrderType::Limit) {
         order.quantity = remaining;
         OrderNode* node = pool_.allocate();
-        if (node == nullptr) {
-            throw std::runtime_error("add_order: memory pool exhausted");
-        }
+        assert(node != nullptr);
         node->order = order;
         node->prev = nullptr;
         node->next = nullptr;
