@@ -321,3 +321,28 @@ TEST_CASE("Zero-allocation hot path: limit order partial fill then cancel",
 
     REQUIRE(g_allocation_count.load(std::memory_order_relaxed) == 0);
 }
+
+TEST_CASE("Zero-allocation hot path: bounded trade log past reserve_trades(4)",
+          "[order_book][zero_alloc]") {
+    OrderBook book(200, 100);
+    book.reserve_trades(4);
+
+    // Seed 6 resting sell orders
+    for (OrderId id = 1; id <= 6; ++id) {
+        book.add_order(sell_limit(id, 10100 + static_cast<Price>(id), 5));
+    }
+    REQUIRE(book.active_order_count() == 6);
+
+    g_allocation_count.store(0, std::memory_order_relaxed);
+    g_tracking = true;
+
+    // Sweep all 6 orders -> generates 6 trades (> reserved capacity 4)
+    auto trades = book.add_order(buy_market(7, 30));
+    g_tracking = false;
+
+    REQUIRE(trades.size() == 6);
+    REQUIRE(book.total_trades() == 6);
+    REQUIRE(book.trades().size() == 4);
+    REQUIRE(book.dropped_trade_log_count() == 2);
+    REQUIRE(g_allocation_count.load(std::memory_order_relaxed) == 0);
+}

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <thread>
 
 namespace nanobook {
@@ -94,6 +95,10 @@ public:
         return trade_count_.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] auto rejected_count() const -> std::size_t {
+        return rejected_count_.load(std::memory_order_acquire);
+    }
+
     /// Read-only access to the underlying OrderBook (call after stop()).
     [[nodiscard]] auto book() const -> const OrderBook& { return book_; }
 
@@ -108,29 +113,37 @@ private:
                 if (cmd.type == CommandType::Shutdown) {
                     break;
                 }
-                execute_command(cmd);
-                processed_count_.fetch_add(1, std::memory_order_release);
+                if (execute_command(cmd)) {
+                    processed_count_.fetch_add(1, std::memory_order_release);
+                } else {
+                    rejected_count_.fetch_add(1, std::memory_order_release);
+                }
             } else {
                 std::this_thread::yield();
             }
         }
     }
 
-    auto execute_command(const EngineCommand& cmd) -> void {
-        switch (cmd.type) {
-            case CommandType::Add:
-                book_.add_order(cmd.order);
-                trade_count_.store(book_.total_trades(), std::memory_order_release);
-                break;
-            case CommandType::Cancel:
-                book_.cancel_order(cmd.order_id);
-                break;
-            case CommandType::Modify:
-                book_.modify_order(cmd.order_id, cmd.new_price, cmd.new_quantity);
-                trade_count_.store(book_.total_trades(), std::memory_order_release);
-                break;
-            case CommandType::Shutdown:
-                break;
+    auto execute_command(const EngineCommand& cmd) -> bool {
+        try {
+            switch (cmd.type) {
+                case CommandType::Add:
+                    book_.add_order(cmd.order);
+                    trade_count_.store(book_.total_trades(), std::memory_order_release);
+                    break;
+                case CommandType::Cancel:
+                    book_.cancel_order(cmd.order_id);
+                    break;
+                case CommandType::Modify:
+                    book_.modify_order(cmd.order_id, cmd.new_price, cmd.new_quantity);
+                    trade_count_.store(book_.total_trades(), std::memory_order_release);
+                    break;
+                case CommandType::Shutdown:
+                    break;
+            }
+            return true;
+        } catch (const std::exception&) {
+            return false;
         }
     }
 
@@ -140,6 +153,7 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<std::size_t> processed_count_{0};
     std::atomic<std::size_t> trade_count_{0};
+    std::atomic<std::size_t> rejected_count_{0};
 };
 
 }  // namespace nanobook

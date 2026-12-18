@@ -160,3 +160,30 @@ TEST_CASE("MatchingEngine: multi-threaded Limit, Cancel, Modify, IOC, FOK burst"
     REQUIRE(asks[0].price == 10200);
     REQUIRE(asks[0].total_volume == 5);
 }
+
+TEST_CASE("MatchingEngine: survives invalid commands and tracks rejected_count",
+          "[matching_engine][mt]") {
+    MatchingEngine<256> engine(200, 100);
+    engine.start();
+
+    auto submit_blocking = [&](const EngineCommand& cmd) {
+        while (!engine.submit(cmd)) {
+            std::this_thread::yield();
+        }
+    };
+
+    // Valid Add
+    submit_blocking(EngineCommand::add(Order{1, Side::Buy, OrderType::Limit, 10000, 10, 0}));
+    // Duplicate OrderId -> throws std::runtime_error inside worker
+    submit_blocking(EngineCommand::add(Order{1, Side::Buy, OrderType::Limit, 10050, 5, 0}));
+    // Zero quantity -> throws std::runtime_error inside worker
+    submit_blocking(EngineCommand::add(Order{2, Side::Sell, OrderType::Limit, 10100, 0, 0}));
+    // Another valid Add -> proves engine survived and continues processing
+    submit_blocking(EngineCommand::add(Order{3, Side::Sell, OrderType::Limit, 10100, 5, 0}));
+
+    engine.stop();
+
+    REQUIRE(engine.rejected_count() == 2);
+    REQUIRE(engine.processed_count() == 2);
+    REQUIRE(engine.book().active_order_count() == 2);
+}

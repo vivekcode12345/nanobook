@@ -219,7 +219,10 @@ auto OrderBook::add_order(Order order) -> std::span<const Trade> {
     }
 
     for (const auto& trade : scratch_trades_) {
-        trades_.push_back(trade);
+        ++total_trades_;
+        if (trades_.size() < trades_.capacity()) {
+            trades_.push_back(trade);
+        }
     }
 
     if (remaining > 0 && order.type == OrderType::Limit) {

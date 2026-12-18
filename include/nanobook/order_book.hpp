@@ -196,13 +196,30 @@ public:
     /// Number of orders currently resting in the book.
     [[nodiscard]] auto active_order_count() const -> size_t;
 
-    /// Total number of trades executed so far (useful for testing).
-    [[nodiscard]] auto total_trades() const -> size_t { return trades_.size(); }
+    /// Total number of trades executed so far (may exceed trades().size()
+    /// because the execution log is bounded by its reserved capacity).
+    [[nodiscard]] auto total_trades() const -> size_t { return total_trades_; }
 
-    /// Pre-reserve capacity for the execution log to avoid reallocations.
-    auto reserve_trades(size_t capacity) -> void { trades_.reserve(capacity); }
+    /// Number of trades omitted from the bounded execution log after
+    /// reaching its reserved capacity.
+    [[nodiscard]] auto dropped_trade_log_count() const -> size_t {
+        return total_trades_ - trades_.size();
+    }
 
-    /// Read-only access to all trades executed so far.
+    /// Pre-reserve capacity for the bounded execution log.
+    /// If the log is empty and @p capacity differs from current capacity,
+    /// replaces the buffer so the log is bounded to @p capacity.
+    auto reserve_trades(size_t capacity) -> void {
+        if (trades_.empty() && capacity < trades_.capacity()) {
+            std::vector<Trade> bounded;
+            bounded.reserve(capacity);
+            trades_.swap(bounded);
+        } else {
+            trades_.reserve(capacity);
+        }
+    }
+
+    /// Read-only access to the bounded execution log (up to its reserved capacity).
     [[nodiscard]] auto trades() const -> const std::vector<Trade>& {
         return trades_;
     }
@@ -244,8 +261,9 @@ private:
     // Pre-allocated node pool (zero-allocation during steady state)
     MemoryPool<OrderNode> pool_;
 
-    // Execution log (pre-reserved to avoid steady-state allocations)
+    // Bounded execution log (never reallocates past its reserved capacity)
     std::vector<Trade> trades_;
+    size_t total_trades_{0};
     // Scratch buffer for per-order trades (pre-reserved, reused each call)
     std::vector<Trade> scratch_trades_;
 
