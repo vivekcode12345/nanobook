@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  debug-asan-ubsan:
+    name: Debug + ASan/UBSan (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ${{ matrix.compiler }}
+      - name: Configure (Debug, ASan+UBSan)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+      - name: Build
+        run: cmake --build build -j
+      - name: Test (CTest)
+        run: ctest --test-dir build --output-on-failure
+      - name: Run full test suite
+        run: ./build/nanobook_tests
+
+  thread-sanitizer:
+    name: ThreadSanitizer (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ${{ matrix.compiler }}
+      - name: Configure (Debug, no default sanitizers)
+        run: |
+          cmake -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=OFF \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+      - name: Build with TSan
+        run: |
+          CXXFLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+          LDFLAGS="-fsanitize=thread" \
+          cmake --build build-tsan -j
+      - name: Run TSan tests (spsc_queue, matching_engine)
+        run: ./build-tsan/nanobook_tests "[spsc_queue],[matching_engine]"
+
+  release-build:
+    name: Release Build (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        compiler: [g++, clang++]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ${{ matrix.compiler }}
+      - name: Configure (Release, no sanitizers)
+        run: |
+          cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DENABLE_SANITIZERS=OFF \
+            -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
+      - name: Build nanobook_bench
+        run: cmake --build build-release --target nanobook_bench -j
+      # Benchmark not run in CI because timing is noisy on shared runners
