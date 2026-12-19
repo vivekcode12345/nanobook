@@ -79,6 +79,29 @@ int main() {
     int failures = 0;
 
     // ========================================================================
+    // Negative control: verify the allocation counter actually counts
+    // ========================================================================
+    {
+        g_alloc_count.store(0, std::memory_order_relaxed);
+        g_tracking.store(true, std::memory_order_release);
+        int* p = new int(42);
+        *(volatile int*)p = 1;
+        delete p;
+        char* q = new (std::align_val_t{64}) char[64];
+        q[0] = 'x';
+        operator delete(q, std::align_val_t{64});
+        g_tracking.store(false, std::memory_order_release);
+        size_t control_count = g_alloc_count.load(std::memory_order_relaxed);
+        if (control_count < 2) {
+            std::printf("alloc_check: CONTROL FAIL - expected >= 2 allocations, got %zu\n",
+                        control_count);
+            return 1;
+        }
+        g_alloc_count.store(0, std::memory_order_relaxed);
+        std::printf("alloc_check: control OK\n");
+    }
+
+    // ========================================================================
     // Scenario (a): limit adds on existing and new price levels, cancels, modifies
     // ========================================================================
     {
