@@ -82,6 +82,8 @@ jobs:
         run: |
           cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DENABLE_SANITIZERS=OFF \
             -DCMAKE_CXX_COMPILER=${{ matrix.compiler }}
-      - name: Build nanobook_bench
-        run: cmake --build build-release --target nanobook_bench -j
+      - name: Build nanobook_bench and nanobook_alloc_check
+        run: cmake --build build-release --target nanobook_bench nanobook_alloc_check -j
+      - name: Run alloc_check (zero-allocation verification)
+        run: ctest --test-dir build-release -R alloc_check --output-on-failure
       # Benchmark not run in CI because timing is noisy on shared runners

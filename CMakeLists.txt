@@ -48,6 +48,17 @@ add_executable(nanobook_bench bench/bench_order_book.cpp)
 target_link_libraries(nanobook_bench PRIVATE nanobook_core)
 target_include_directories(nanobook_bench PRIVATE include/)
 
+# Allocation check executable: verifies zero hot-path heap allocations.
+# Built only when sanitizers are OFF (sanitizers interpose operator new themselves).
+if(NOT ENABLE_SANITIZERS)
+    add_executable(nanobook_alloc_check tests/alloc_check.cpp)
+    target_link_libraries(nanobook_alloc_check PRIVATE nanobook_core)
+    target_include_directories(nanobook_alloc_check PRIVATE include/)
+endif()
+
 # Register tests with CTest
 include(CTest)
 add_test(NAME nanobook_tests COMMAND nanobook_tests)
+if(NOT ENABLE_SANITIZERS)
+    add_test(NAME alloc_check COMMAND nanobook_alloc_check)
+endif()
