@@ -85,10 +85,14 @@ int main() {
         g_alloc_count.store(0, std::memory_order_relaxed);
         g_tracking.store(true, std::memory_order_release);
         int* p = new int(42);
-        *(volatile int*)p = 1;
-        delete p;
+        volatile int* vp = p;
+        *vp = 42;
         char* q = new (std::align_val_t{64}) char[64];
-        q[0] = 'x';
+        volatile char* vq = q;
+        *vq = 'x';
+        // Observable side effect: volatile reads prevent -O3 elision of allocations
+        std::fprintf(stderr, "control probe: %d %c\n", *vp, *vq);
+        delete p;
         operator delete(q, std::align_val_t{64});
         g_tracking.store(false, std::memory_order_release);
         size_t control_count = g_alloc_count.load(std::memory_order_relaxed);
