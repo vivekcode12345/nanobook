@@ -42,6 +42,7 @@ Measured on **Apple M1** (`AppleClang 21.0.0`, `-DCMAKE_BUILD_TYPE=Release -DENA
 
 - **ASan + UBSan (Debug):** 502,283 assertions across 42 Catch2 test cases (0 warnings, 0 leaks, 0 hot-path allocations).
 - **ThreadSanitizer:** 200,046 assertions across `[spsc_queue],[matching_engine]` (0 data races).
+- **Zero-allocation enforcement:** `tests/alloc_check.cpp` runs in CI Release builds (g++ & clang++) to enforce zero hot-path heap allocations during steady-state order processing.
 
 ## Fixed Bugs
 
